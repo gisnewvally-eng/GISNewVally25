@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>خريطة مرافق مجمع المصالح الحكومية بمحافظة الوادي الجديد</title>
+
+  <!-- Leaflet CSS & JS (loaded before any script that uses L) -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet/dist/leaflet.css"/>
+  <script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
+
+  <style>
+    :root {
+      --bg-day: #f7f7f7;
+      --panel-day: #ffffff;
+      --text-day: #0b3d0b;
+      --accent: #32CD32;
+      --footer: #145214;
+    }
+    :root.dark {
+      --bg-day: #121212;
+      --panel-day: #1e1e1e;
+      --text-day: #e6ffe6;
+    }
+
+    html,body { height:100%; margin:0; padding:0; font-family: "Cairo", sans-serif; background: var(--bg-day); color: var(--text-day); }
+    body.dark { background: #111; color: #e6ffe6; }
+
+    header {
+      position:fixed; top:0; left:0; right:0; height:60px;
+      display:flex; align-items:center; justify-content:center;
+      background: linear-gradient(90deg,#0b3d0b,#145214);
+      color:#fff; z-index:2000; box-shadow:0 2px 6px rgba(0,0,0,0.15);
+    }
+    header .title { font-weight:700; font-size:16px; text-align:center; padding:0 12px; }
+    header .controls { position:absolute; left:12px; display:flex; gap:8px; align-items:center; }
+
+    #map { position: absolute; top:60px; bottom:48px; left:0; right:0; }
+
+    #toggleSidebar {
+      position: absolute; right:12px; top:10px;
+      background: var(--accent); color:white; border:none; padding:8px 10px; border-radius:8px; cursor:pointer;
+      z-index:2200;
+    }
+    #darkToggle {
+      background:transparent; color:white; border:1px solid rgba(255,255,255,0.15); padding:6px 8px; border-radius:6px; cursor:pointer;
+    }
+
+    /* sidebar */
+    #sidebar {
+      position:fixed; top:60px; right:-100%; width:300px; height: calc(100% - 60px - 48px);
+      background: var(--panel-day); box-shadow:-3px 0 8px rgba(0,0,0,0.12); transition: right 0.28s ease; z-index:2100; overflow:auto;
+      padding:12px;
+    }
+    #sidebar.visible { right:0; }
+    body.dark #sidebar { background: #212121; color:#e6ffe6; }
+
+    .sidebar-section { margin-bottom:10px; }
+    .sidebar-section h3 { margin:6px 0; color:var(--text-day); font-size:14px; }
+    .layer-item { background: #f3f3f3; margin:6px 0; padding:8px; border-radius:6px; cursor:pointer; user-select:none;}
+    .layer-item.active { background: #2e8b57; color:#fff; }
+
+    footer {
+      position:fixed; left:0; right:0; bottom:0; height:48px;
+      background: var(--footer); color:white; display:flex; flex-direction:column; align-items:center; justify-content:center; font-weight:700;
+      z-index:2000; padding:4px;
+    }
+    footer .by { font-weight:400; font-size:12px; margin-top:2px; }
+
+    /* loader */
+    #loader {
+      position:fixed; inset:0; background: rgba(50,205,50,0.85); z-index:9999; display:flex; align-items:center; justify-content:center; flex-direction:column;
+      color:white; font-weight:700;
+    }
+
+    @media(max-width:600px){
+      #sidebar { width:85%; }
+      header .title { font-size:14px; padding:0 8px; }
+    }
+  </style>
+</head>
+<body>
+  <div id="loader">جارٍ تحميل الخريطة والطبقات...</div>
+
+  <header>
+    <div class="controls">
+      <button id="darkToggle" title="تبديل الوضع الداكن">🌙</button>
+    </div>
+    <div class="title">خريطة مرافق مجمع المصالح الحكومية بمحافظة الوادي الجديد</div>
+    <button id="toggleSidebar" title="القائمة">☰</button>
+  </header>
+
+  <div id="sidebar" aria-hidden="true">
+    <div class="sidebar-section">
+      <h3>نوع الخريطة</h3>
+      <label><input type="radio" name="basemap" value="osm" checked> خريطة الطرق</label><br>
+      <label><input type="radio" name="basemap" value="sat"> خريطة الأقمار الصناعية</label><br>
+      <label><input type="radio" name="basemap" value="dark"> الوضع الليلي</label>
+    </div>
+
+    <div class="sidebar-section">
+      <h3>مرافق المياه 🚰</h3>
+      <div id="water-list"></div>
+      <h3>مرافق الكهرباء ⚡</h3>
+      <div id="elec-list"></div>
+      <h3>مرافق الصرف الصحي 💧</h3>
+      <div id="sewer-list"></div>
+      <h3>مرافق الإنترنت 🌐</h3>
+      <div id="net-list"></div>
+      <h3>أخرى</h3>
+      <div id="other-list"></div>
+    </div>
+  </div>
+
+  <div id="map" role="application" aria-label="خريطة"></div>
+
+  <footer>
+    إعداد جهاز معلومات شبكات المرافق - محافظة الوادي الجديد
+    <div class="by">Designed by Eng. Ahmed Labib</div>
+  </footer>
+
+<script>
+/* Ensure Leaflet (L) exists before running map code */
+if (typeof L === "undefined") {
+  document.getElementById('loader').innerText = 'خطأ: مكتبة Leaflet لم تُحمَّل.';
+  throw new Error('Leaflet (L) is not defined');
+}
+
+document.addEventListener('DOMContentLoaded', function() {
+  // Base maps
+  const base_osm = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 });
+  const base_sat = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxZoom: 19 });
+  const base_dark = L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', { maxZoom: 19 });
+
+  const map = L.map('map', { center: [25.687, 30.841], zoom: 16, layers: [base_osm] });
+
+  // layers definition (paths relative to repo root)
+  const layersConfig = {
+    water: [
+      { name: 'خطوط المياه', file: 'layers/water_lines.geojson', style: { color: '#007bff' } },
+      { name: 'محابس المياه', file: 'layers/water_points.geojson' }
+    ],
+    electricity: [
+      { name: 'خطوط الكهرباء', file: 'layers/electric_lines.geojson', style: { color: '#ff0000' } },
+      { name: 'محولات الكهرباء', file: 'layers/electric_points.geojson' }
+    ],
+    sewer: [
+      { name: 'خطوط الصرف', file: 'layers/Sewer_line.geojson', style: { color: '#800080' } },
+      { name: 'غرف التفتيش', file: 'layers/Sewer_points3.geojson' }
+    ],
+    net: [
+      { name: 'خطوط الإنترنت', file: 'layers/landline_lines.geojson', style: { color: '#00cc66' } },
+      { name: 'نقاط الإنترنت', file: 'layers/landline_points.geojson' }
+    ],
+    other: [
+      { name: 'المباني', file: 'layers/buildings.geojson', style: { color: '#DEB887' } },
+      { name: 'روبير', file: 'layers/rober.geojson' }
+    ]
+  };
+
+  const allLayers = {}; // store L.geoJSON layers
+
+  function createList(sectionId, items) {
+    const container = document.getElementById(sectionId);
+    items.forEach(it => {
+      const el = document.createElement('div');
+      el.className = 'layer-item';
+      el.textContent = it.name;
+      el.tabIndex = 0;
+      el.addEventListener('click', () => toggleLayer(it, el));
+      el.addEventListener('keydown', (e) => { if (e.key === 'Enter') toggleLayer(it, el); });
+      container.appendChild(el);
+    });
+  }
+
+  function toggleLayer(info, el) {
+    if (!allLayers[info.name]) {
+      fetch(info.file).then(r => {
+        if (!r.ok) throw new Error('غير موجود: ' + info.file);
+        return r.json();
+      }).then(data => {
+        const layer = L.geoJSON(data, {
+          style: info.style || (f => ({ color: '#3388ff', weight: 2 })),
+          pointToLayer: (f, latlng) => L.circleMarker(latlng, { radius: 6 })
+        }).addTo(map);
+        allLayers[info.name] = layer;
+        el.classList.add('active');
+        map.fitBounds(layer.getBounds());
+      }).catch(err => {
+        alert('فشل تحميل الطبقة: ' + info.file + '\n' + err.message);
+      });
+    } else {
+      const lyr = allLayers[info.name];
+      if (map.hasLayer(lyr)) { map.removeLayer(lyr); el.classList.remove('active'); }
+      else { map.addLayer(lyr); el.classList.add('active'); map.fitBounds(lyr.getBounds()); }
+    }
+  }
+
+  // build lists
+  createList('water-list', layersConfig.water);
+  createList('elec-list', layersConfig.electricity);
+  createList('sewer-list', layersConfig.sewer);
+  createList('net-list', layersConfig.net);
+  createList('other-list', layersConfig.other);
+
+  // basemap radios
+  document.querySelectorAll('input[name="basemap"]').forEach(r => {
+    r.addEventListener('change', (e) => {
+      const v = e.target.value;
+      // remove existing tile layers
+      [base_osm, base_sat, base_dark].forEach(t => { if (map.hasLayer(t)) map.removeLayer(t); });
+      if (v === 'osm') map.addLayer(base_osm);
+      else if (v === 'sat') map.addLayer(base_sat);
+      else if (v === 'dark') map.addLayer(base_dark);
+      // toggle dark class on body for sidebar styling
+      document.body.classList.toggle('dark', v === 'dark');
+    });
+  });
+
+  // sidebar toggle + close on outside click
+  const sidebar = document.getElementById('sidebar');
+  const toggle = document.getElementById('toggleSidebar');
+  toggle.addEventListener('click', (e) => { e.stopPropagation(); sidebar.classList.toggle('visible'); });
+  document.addEventListener('click', (e) => { if (!sidebar.contains(e.target) && e.target !== toggle) sidebar.classList.remove('visible'); });
+
+  // dark toggle button
+  const darkToggle = document.getElementById('darkToggle');
+  darkToggle.addEventListener('click', () => {
+    const isDark = document.body.classList.toggle('dark');
+    // also set tile to dark for consistency
+    if (isDark) { [base_osm, base_sat, base_dark].forEach(t=>{ if (map.hasLayer(t)) map.removeLayer(t); }); map.addLayer(base_dark); }
+    else { [base_osm, base_sat, base_dark].forEach(t=>{ if (map.hasLayer(t)) map.removeLayer(t); }); map.addLayer(base_osm); }
+  });
+
+  // loader hide (when idle or after a short timeout)
+  const loader = document.getElementById('loader');
+  let hideTimeout = setTimeout(() => { loader.style.display = 'none'; }, 2000);
+
+});
+</script>
+</body>
+</html>
